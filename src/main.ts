@@ -1,3 +1,4 @@
+import {arenaFiles,type Archive} from './arenaFiles.ts'
 import {fleet,jetName} from './fleet.ts'
 import {flyingStyles,type BuiltinPilot} from './pilotProfile.ts'
 import {blindPanel,blindView,drawJet} from './blindTrial.ts'
@@ -96,9 +97,9 @@ let selectedStore:Special|undefined,podToggle=false
 let outro=0,suspendOnStart=false
 let ending:Ending|undefined
 let stick:[number,number]=[0,0]
-type Choice=Pilot|'customB'
+type Choice=Pilot|'customB'|'recorded'
 type Slots=[Choice,Choice]
-type RecordGame={frames:Match[],pilots:Slots,seed:number,free:boolean,from:number,source:[string,string],original?:RecordGame,takenAt?:number,crossing?:boolean}
+type RecordGame={archive?:Archive['sortie'],frames:Match[],pilots:Slots,seed:number,free:boolean,from:number,source:[string,string],original?:RecordGame,takenAt?:number,crossing?:boolean}
 let run:RecordGame,state:Match,at=0,last:RecordGame|undefined
 let livePlayer:Slot|null=null
 let demo:ReturnType<typeof comparison>|undefined
@@ -136,8 +137,8 @@ function placeBar(){
 const brains:(Program|undefined)[]=[]
 const actions:[Action,Action]=[{},{}]
 const players=difficulties
-const label=(p:Choice)=>p==='customB'?'程序 B':p==='custom'?'程序 A':calls[p]
-const names=()=>tour?[tour.title,'']:demo?['蓝方','夜枭']:run.crossing?['蓝方试飞','红方试飞']:run.pilots.map(label)
+const label=(p:Choice)=>p==='recorded'?'录像动作':p==='customB'?'程序 B':p==='custom'?'程序 A':calls[p]
+const names=()=>tour?[tour.title,'']:demo?['蓝方','夜枭']:run.crossing?['蓝方试飞','红方试飞']:run.pilots.map((p,i)=>p==='user'?calls.user:run.archive?.pilots[i].callsign??label(p))
 let level=0
 let cuePreview=false
 const showCue=()=>cuePreview||input('gunAssist').checked
@@ -707,6 +708,15 @@ btn('editorBtn',()=>{dialog('workshop');selectSlot(slot)})
 btn('slotA',()=>selectSlot(0));btn('slotB',()=>selectSlot(1))
 editor.oninput=()=>{drafts[slot]=editor.value;status('草稿未保存')}
 btn('example',()=>{fieldGuide(false);editor.value=drafts[slot]=samples[slot];status('已载入示例，检验通过后可保存')})
+const files=link.get('arena')==='1'?arenaFiles({
+  slot:()=>slot,draft:()=>drafts[slot],setup:lobbySetup,status,active:()=>modal==='workshop',
+  load:source=>{drafts[slot]=source;selectSlot(slot)},
+  open:archive=>{
+    const {setup,pilots}=archive.sortie
+    const viewer=new URLSearchParams({watch:'duel',frame:link.get('frame')??'0'})
+    void start([pilots[0].builtin??'recorded',pilots[1].builtin??'recorded'],false,setup.seed,undefined,undefined,viewer,setup,archive)
+  }
+}):undefined
 let validating=false
 async function validate(pair=false){
   if(validating)return false
@@ -719,8 +729,9 @@ async function checkDrafts(pair:boolean){
   const pending=[...drafts]
   for(const i of ids){
     let p:Program|undefined
-    const trial=create(false,0,lobbySetup())
+    let trial:Match|undefined
     try{
+      trial=create(false,0,files?await files.trial(pending[i],i):lobbySetup())
       p=new Program()
       await p.request({source:pending[i]})
       // Run the real decision cadence with a fresh, disposable pilot.
@@ -731,7 +742,7 @@ async function checkDrafts(pair:boolean){
         if(trial.tick>=2*HZ||trial.winner!==null)break
         for(let j=0;j<BRAIN;j++)step(trial,i?[{},cmd]:[cmd,{}])
       }
-    }catch(e){status('程序 '+(i?'B':'A')+' · '+(trial.tick/HZ).toFixed(1)+' 秒 · '+errorDetail(e));return false}
+    }catch(e){status('程序 '+(i?'B':'A')+' · '+((trial?.tick??0)/HZ).toFixed(1)+' 秒 · '+errorDetail(e));return false}
     finally{p?.close()}
   }
   if(modal!=='workshop'||(!pair&&slot!==ids[0]))return false
@@ -744,8 +755,8 @@ async function checkDrafts(pair:boolean){
   status(persisted?'✓ 前 2 秒试飞通过，已保存到本浏览器':'浏览器未开放存储，代码仅本次可用');return true
 }
 btn('testBtn',()=>validate())
-btn('testFly',async()=>{if(await validate()&&modal==='workshop')start(['user',slot?'customB':'custom'],false)})
-btn('testPair',async()=>{if(await validate(true)&&modal==='workshop')start(['custom','customB'],false)})
+btn('testFly',async()=>{if(await validate()&&modal==='workshop')start(['user',slot?'customB':'custom'],false,undefined,undefined,undefined,undefined,files?.setup(slot))})
+btn('testPair',async()=>{if(await validate(true)&&modal==='workshop')start(['custom','customB'],false,undefined,undefined,undefined,undefined,files?.setup())})
 function stopWorkers(){
   cycle++;calculating=false;readyAt=-1
   brains.forEach(w=>w?.close());brains.length=0
@@ -771,7 +782,7 @@ function fail(e:unknown){
   write('errorText',errorDetail(e));dialog('error')
 }
 const frame=()=>new Promise<void>(r=>{requestAnimationFrame(()=>r());setTimeout(r,80)})
-async function start(pilots:Slots,free:boolean,seed=Math.floor(Math.random()*3000),branch?:number,preview?:'compare'|FlightRoute|'trial',link?:URLSearchParams,selected?:Setup){
+async function start(pilots:Slots,free:boolean,seed=Math.floor(Math.random()*3000),branch?:number,preview?:'compare'|FlightRoute|'trial',link?:URLSearchParams,selected?:Setup,archive?:Archive){
   if(loading)return
   chaseEntry=branch!==undefined&&watching()&&camera===0&&!clean?branch:-Infinity
   if(branch!==undefined)fitting=false
@@ -817,9 +828,9 @@ async function start(pilots:Slots,free:boolean,seed=Math.floor(Math.random()*300
     const reportLink=link?.get('watch')==='duel'&&link.get('report')==='1'
     const clip=preview==='trial'||endLink||reportLink||crossing||link?.get('watch')==='duel'&&(link.has('frame')||link.has('at'))
     if(clip){
-      const frames=crossing?crossingClip(bump==='wing'):exhibition(seed,config,link?duelOpening(link).pilots:exhibitionPilots)
+      const frames=archive?.frames??(crossing?crossingClip(bump==='wing'):exhibition(seed,config,link?duelOpening(link).pilots:exhibitionPilots))
       state=clone(frames[frames.length-1])
-      run={free:false,seed:state.seed,pilots,source,frames,from:0,crossing}
+      run={free:false,seed:state.seed,pilots,source,frames,from:0,crossing,archive:archive?.sortie}
     }else if(tour){
       state=clone(tour.frames[tour.frames.length-1])
       run={free:true,seed:state.seed,pilots,source,frames:tour.frames,from:0}
@@ -834,7 +845,7 @@ async function start(pilots:Slots,free:boolean,seed=Math.floor(Math.random()*300
     }else{
       state=create(free,seed,config)
       if(blind)state.p[0].throttle=state.p[0].lever=1
-      run={free,seed,pilots,source,frames:[clone(state)],from:0}
+      run={free,seed,pilots,source,frames:[clone(state)],from:0,archive:pilots.includes('recorded')?run.archive:undefined}
     }
     livePlayer=pilots[0]==='user'?0:pilots[1]==='user'?1:null
     const keepView=branch!==undefined&&(camera===3||camera===6)
@@ -880,6 +891,8 @@ async function start(pilots:Slots,free:boolean,seed=Math.floor(Math.random()*300
     else if(tour){if(!paused&&!clean&&at===0)say(arenas[config.map].name+'  ·  可随时接管战机',1750)}
     else if(preview==='trial')say('挂载试战  ·  '+labels.take+' 接管  ·  '+labels.focus+' 换机',1620)
     else if(demo)say('同一开局  ·  暂停后切换分支可逐帧比较',1320)
+    else if(archive)say('录像校验通过 · '+labels.take+' 接管练习'+(pilots.includes('recorded')?' · 自编席只沿用原动作':''),4200)
+    else if(livePlayer!==null&&pilots.includes('recorded'))say('接管练习 · 对手沿用录像动作，原局结束后松杆',4200)
     else if(branch!==undefined)say('已接管'+(focus?'红方':'蓝方')+'战机')
     else if(livePlayer!==null){
       if(touch)say(free?'拖动左侧摇杆控制飞行':'按住跟随，金色框可发射导弹',3500)
@@ -1255,6 +1268,7 @@ function finish(){
   show('practice',point!==undefined)
   if(point!==undefined)write('practice','从 '+clock(point)+' 重飞我的战机')
   show('original',!!run.original)
+  show('otherSeed',!run.pilots.includes('recorded'))
   $('stats').replaceChildren()
   const report=analyseFlight(run.frames,run.takenAt??run.from,livePlayer)
   drawDebrief($('flightStory'),report,reviewMoment)
@@ -1354,6 +1368,10 @@ function checkInputs(){
   const pending:Promise<void>[]=[],version=cycle
   for(const i of [0,1] as const){
     if(i===livePlayer||run.free)continue
+    if(run.pilots[i]==='recorded'){
+      actions[i]=run.archive?.actions[block]?.[i]??{}
+      continue
+    }
     const observation=sense(state,i),program=brains[i]
     if(program){
       const context=label(run.pilots[i])+' · '+(i?'红方':'蓝方')+' · '+observation.time.toFixed(1)+' 秒'
@@ -1905,3 +1923,4 @@ else if(link.get('settings')==='control'){settingPage('control');dialog('setting
 else if(link.get('settings')==='keys')editKeys()
 else if(link.get('settings')==='voice'){settingPage('audio');dialog('settings')}
 else if(link.get('settings')==='music')library.expand()
+else if(files)$('editorBtn').click()
