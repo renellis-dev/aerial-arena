@@ -25,6 +25,7 @@ try{
   await page.addScriptTag({content:bundle.outputFiles[0].text})
   const runner={
     runtime:type+' '+browser.version(),
+    preflight:(source,limits)=>page.evaluate(([s,l])=>arena.preflight(s,l),[source,limits]),
     record:options=>page.evaluate(o=>arena.record(o),options),
     verify:json=>page.evaluate(s=>arena.verify(s),json)
   }
@@ -38,7 +39,11 @@ try{
     }
     console.log(JSON.stringify({runtime:runner.runtime,total:files.length,failed},null,2))
     if(failed.length)process.exitCode=1
-  }else console.log(JSON.stringify(await league(args,runner),null,2))
+  }else{
+    const report=await league(args,runner)
+    console.log(JSON.stringify(report,null,2))
+    if(report.ok===false)process.exitCode=1
+  }
 }finally{
   await browser?.close()
   await rm(dir,{recursive:true,force:true})

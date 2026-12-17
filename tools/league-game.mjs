@@ -2,6 +2,7 @@
 import {HZ,LIMIT} from '../src/core.ts'
 import {recordSortie,replaySortie} from '../src/sortie.ts'
 
+export {preflight} from '../src/sortie.ts'
 export const runtime='Node '+globalThis.process?.version
 export async function record(options){
   const {sortie}=await recordSortie(options)
@@ -17,6 +18,7 @@ export async function verify(json){
     life=remaining
   })
   const outcomes={contact:+contact,collisionEnd:+(state.reason==='空中相撞'),timeLimit:+(state.tick>=LIMIT),
-    quietEnd:+(state.tick-lastLoss>=30*HZ),timeoutEvents:sortie.events.length}
-  return {blue:sortie.pilots[0].callsign,red:sortie.pilots[1].callsign,...sortie.result,outcomes}
+    quietEnd:+(state.tick-lastLoss>=30*HZ),timeoutEvents:sortie.events.filter(e=>e.type==='timeout').length,
+    faultEvents:sortie.events.length,matchLimitEvents:sortie.events.filter(e=>e.type==='match_cpu_limit').length}
+  return {events:sortie.events,blue:sortie.pilots[0].callsign,red:sortie.pilots[1].callsign,...sortie.result,outcomes}
 }
