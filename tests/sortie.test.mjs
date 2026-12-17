@@ -30,7 +30,11 @@ test('改写有记忆的程序不影响旧录像，重播不执行程序',async(
   const config={map:'coast',seed:23,blue:'ace',red:file('有记忆','let n=0;function pilot(){return {up:++n%2,unknown:1}}')}
   const old=await recordSortie(config)
   config.red=file('有记忆','throw Error("不应执行")')
-  await assert.rejects(recordSortie(config),/不应执行/)
+  const changed=await recordSortie(config)
+  assert.deepEqual(changed.sortie.events,[{slot:1,tick:0,phase:'load',type:'crash'}])
+  assert.ok(!JSON.stringify(changed.sortie).includes('不应执行'))
+  assert.ok(changed.sortie.actions.every(([,red])=>!Object.keys(red).length))
+  assert.ok(changed.sortie.actions.some(([blue])=>Object.keys(blue).length))
   assert.deepEqual(old.sortie.actions[0][1],{up:1})
   assert.deepEqual(old.sortie.actions[1][1],{up:0})
   assert.deepEqual(await replaySortie(JSON.parse(JSON.stringify(old.sortie))),old.state)
