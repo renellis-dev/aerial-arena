@@ -2,37 +2,35 @@ import variant from '@jitl/quickjs-singlefile-cjs-release-sync'
 import {newQuickJSWASMModuleFromVariant} from 'quickjs-emscripten-core'
 import type {Action,Observation} from './core.ts'
 import {aimRequest} from './aero.ts'
+import {PilotFault,PilotTimeout,validateBudget,type TimeoutEvent} from './pilotFault.ts'
 import {specials} from './payload.ts'
+export {PilotTimeout,type TimeoutEvent} from './pilotFault.ts'
 
 const engine=()=>newQuickJSWASMModuleFromVariant((variant as any).default || variant)
 const axes=['right','up','thrust','roll','bankKey','rudder']
 const commands=[...axes,'bodyAxes','boost','flaps','fire','manual','level','lowAssist','missile','flare','reload','pod']
 let modulePromise:ReturnType<typeof engine>|undefined
-type Usage={phase:'load'|'tick',interrupts:number}
-type Budget={interruptLimit?:number}
-export type TimeoutEvent=Usage&{type:'timeout',unit:'ms'|'interrupts',limit:number}
-export class PilotTimeout extends Error{
-  event:TimeoutEvent
-  constructor(event:TimeoutEvent){super('interrupted');this.event=event}
-}
+type Budget={interruptLimit?:number,matchInterruptLimit?:number}
 export async function compile(source:string,options:Budget={}) {
-  const {interruptLimit}=options
-  if(interruptLimit!==undefined&&(!Number.isSafeInteger(interruptLimit*6)||!Number.isInteger(interruptLimit)||interruptLimit<1))
-    throw Error('中断预算须为正整数且加载预算不能溢出')
+  const {interruptLimit,matchInterruptLimit}=options
+  if(interruptLimit!==undefined)validateBudget(interruptLimit,matchInterruptLimit)
+  else if(matchInterruptLimit!==undefined)throw Error('整局预算需要单次中断预算')
   if(source.length>32768) throw new Error('代码最多 32768 个字符')
   const quick=await (modulePromise??=engine())
   const vm=quick.newContext()
   vm.runtime.setMemoryLimit(8*1024*1024)
   vm.runtime.setMaxStackSize(256*1024)
-  let deadline=0,count=0,limit=0,interrupted=false
+  let deadline=0,count=0,total=0,limit=0,interrupted=false
   vm.runtime.setInterruptHandler(()=>{
-    count++
-    interrupted=interruptLimit===undefined?performance.now()>deadline:count>=limit
+    count++;total++
+    interrupted=interruptLimit===undefined?performance.now()>deadline:count>=limit||total>=(matchInterruptLimit??Infinity)
     return interrupted
   })
   // Parsing the whole pilot at startup can coincide with a cold WASM
   // compilation. Keep the per-decision budget independent of that one cost.
-  function run(src:string,phase:Usage['phase']='tick') {
+  function run(src:string,phase:TimeoutEvent['phase']='tick') {
+    const exhausted=(limit:number)=>new PilotTimeout({type:'match_cpu_limit',phase,unit:'interrupts',limit,interrupts:total})
+    if(matchInterruptLimit!==undefined&&total>=matchInterruptLimit)throw exhausted(matchInterruptLimit)
     count=0;interrupted=false
     if(interruptLimit===undefined){
       limit=phase==='load'?80:14
@@ -42,11 +40,14 @@ export async function compile(source:string,options:Budget={}) {
     if(r.error){
       if(interrupted){
         r.error.dispose()
+        if(matchInterruptLimit!==undefined&&total>=matchInterruptLimit)throw exhausted(matchInterruptLimit)
         throw new PilotTimeout({type:'timeout',phase,unit:interruptLimit===undefined?'ms':'interrupts',limit,interrupts:count})
       }
       const message=vm.dump(r.error)
       r.error.dispose()
-      throw new Error(String(message?.message || message || '求值失败').slice(0,150))
+      const kind=message?.name==='InternalError'&&message.message==='out of memory'?'oom':'crash'
+      const detail=typeof message?.message==='string'?message.message:typeof message==='string'?message:'求值失败'
+      throw new PilotFault(detail.slice(0,150),kind,phase)
     }
     const res=vm.getString(r.value)
     r.value.dispose()
@@ -57,15 +58,18 @@ export async function compile(source:string,options:Budget={}) {
   }catch(e){vm.dispose();throw e}
   return {
     get interrupts(){return count},
+    get totalInterrupts(){return total},
     tick(view:Observation):Action{
       const raw=run('JSON.stringify(pilot('+JSON.stringify(view)+'))')
-      if(!raw || raw.length>1024||!raw.startsWith('{'))throw Error('pilot 应返回一个操作对象')
-      const out=JSON.parse(raw)
+      if(raw.length>1024)throw new PilotFault('操作对象最多 1024 个字符','output_limit')
+      if(!raw.startsWith('{'))throw new PilotFault('pilot 应返回一个操作对象')
+      let out
+      try{out=JSON.parse(raw)}catch{throw new PilotFault('操作对象无法解析')}
       const clean:Record<string,number|boolean>={}
       for(const k of commands){
         if (!(k in out)) continue
         if(axes.includes(k)? !Number.isFinite(out[k]):typeof out[k]!=='boolean')
-          throw Error(k+' 的类型不正确')
+          throw new PilotFault(k+' 的类型不正确')
         clean[k]=out[k]
       }
       const command:Action={...clean}
@@ -73,15 +77,15 @@ export async function compile(source:string,options:Budget={}) {
       // frame is consulted. The same instructor controls a player's cursor.
       if(Object.hasOwn(out,'pointer')){
         const p=out.pointer
-        if(!p||!Number.isFinite(p.right)||!Number.isFinite(p.up))throw Error('pointer 需要有限的 right 和 up')
-        if(command.manual||command.bodyAxes)throw Error('pointer 不能与手动轴同时使用')
+        if(!p||!Number.isFinite(p.right)||!Number.isFinite(p.up))throw new PilotFault('pointer 需要有限的 right 和 up')
+        if(command.manual||command.bodyAxes)throw new PilotFault('pointer 不能与手动轴同时使用')
         if(view.self.realistic){
           const limit=(n:number)=>Math.max(-1,Math.min(1,n))
           Object.assign(command,aimRequest(view.self,limit(p.right),limit(p.up),true))
         }
       }
       if(Object.hasOwn(out,'select')){
-        if(!specials.includes(out.select))throw Error('select 必须是有效的挂载编号')
+        if(!specials.includes(out.select))throw new PilotFault('select 必须是有效的挂载编号')
         command.select=out.select
       }
       return command
