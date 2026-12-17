@@ -2,10 +2,10 @@
 import {mkdir,readdir,readFile,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {parseArgs} from 'node:util'
-import {HZ,LIMIT} from '../src/core.ts'
+import * as local from './league-game.mjs'
 import {arenaIds} from '../src/catalog.ts'
 import {flyingStyles} from '../src/pilotProfile.ts'
-import {contestant,defaultInterruptLimit,recordSortie,replaySortie,sortieEngine} from '../src/sortie.ts'
+import {contestant,defaultInterruptLimit,sortieEngine} from '../src/sortie.ts'
 
 const counters=()=>({contact:0,collisionEnd:0,timeLimit:0,quietEnd:0,timeoutEvents:0})
 export function schedule(size,maps,seeds){
@@ -41,24 +41,7 @@ async function roster(dir,builtin){
   return players
 }
 
-async function play(blue,red,map,seed,interruptLimit,out,file){
-  let contact=false,lastLoss=0,life=200
-  const {sortie,state}=await recordSortie({map,seed,blue,red,interruptLimit},s=>{
-    if(s.collision)contact=true
-    const remaining=s.p[0].life+s.p[1].life
-    if(remaining<life)lastLoss=s.tick
-    life=remaining
-  })
-  const path=join(out,file)
-  await writeFile(path,JSON.stringify(sortie)+'\n',{flag:'wx'})
-  // Read the actual artifact back. A failed check must not enter the standings.
-  await replaySortie(JSON.parse(await readFile(path,'utf8')))
-  const outcomes={contact:+contact,collisionEnd:+(state.reason==='空中相撞'),timeLimit:+(state.tick>=LIMIT),
-    quietEnd:+(state.tick-lastLoss>=30*HZ),timeoutEvents:sortie.events.length}
-  return {file,blue:sortie.pilots[0].callsign,red:sortie.pilots[1].callsign,...sortie.result,outcomes}
-}
-
-export async function league(argv){
+export async function league(argv,runner=local){
   const {values,positionals}=parseArgs({args:argv,allowPositionals:true,options:{
     maps:{type:'string',default:arenaIds.join(',')},seeds:{type:'string'},builtin:{type:'string'},
     out:{type:'string',default:'.cache/league'},budget:{type:'string',default:String(defaultInterruptLimit)}
@@ -82,7 +65,11 @@ export async function league(argv){
     for(const swap of [0,1]){
       const seats=swap?[b,a]:[a,b]
       const file=String(++rounds).padStart(4,'0')+'.sortie.json'
-      const game=await play(players[seats[0]].source,players[seats[1]].source,map,seed,interruptLimit,out,file)
+      const [blue,red]=seats.map(i=>players[i].source)
+      const path=join(out,file)
+      await writeFile(path,await runner.record({map,seed,blue,red,interruptLimit}),{flag:'wx'})
+      // Only score a verified replay of the actual artifact.
+      const game={file,...await runner.verify(await readFile(path,'utf8'))}
       pair.games.push(game)
       for(const key of Object.keys(outcomes)){
         outcomes[key]+=game.outcomes[key]
@@ -100,7 +87,7 @@ export async function league(argv){
   }
   standings.sort((a,b)=>b.elo-a.elo)
   for(const row of standings)row.elo=+row.elo.toFixed(2)
-  const report={engine:sortieEngine,interruptLimit,rounds,outcomes,standings,pairs}
+  const report={engine:sortieEngine,runtime:runner.runtime,interruptLimit,rounds,outcomes,standings,pairs}
   await writeFile(join(out,'league.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'})
   return report
 }
