@@ -70,16 +70,18 @@ async function practice(file,flags){
   const tallies={},totals={games:0,wins:0,draws:0,losses:0,penalties:0,points:0,contact:0,crashes:0}
   const name='practice/'+initial.phase+'-'+Date.now()+'-'+newID().slice(0,6)
   const multi=all||group||pairs>perBatch
-  let last,part=0
+  let last=initial,part=0
   const snapshot=archive(file)
   const other=flags.vs==='self'?(required(flags.other,'自战请传 --other=另一个版本.pilot.js'),pilot(flags.other)):undefined
   if(other)archive(other)
   const progress=()=>write(name+'/summary.json',JSON.stringify({opponents,map,lane,seed,pairs,snapshot,totals,tallies,parts:part},null,2))
-  for(let offset=0;offset<pairs;offset+=perBatch)for(const vs of opponents){
-    const take=Math.min(perBatch,pairs-offset)
-    const {data,status:v}=await net('practice',{file,map,vs,pairs:take,seed:seed+offset,lane,other,trace:!!flags.trace,tapes:!!flags.tapes})
-    if(!data.valid){show(data);process.exitCode=2;return}
-    last=v
+  function* batches(){
+    for(let offset=0;offset<pairs;offset+=perBatch)for(const vs of opponents){
+      yield {vs,pairs:Math.min(perBatch,pairs-offset),seed:seed+offset}
+    }
+  }
+  function saveReport(data){
+    const {vs}=data
     const folder=multi?name+'/'+String(part+1).padStart(4,'0'):name
     const {recordings,...report}=data
     write(folder+'/report.json',JSON.stringify({...report,snapshot},null,2))
@@ -96,6 +98,24 @@ async function practice(file,flags){
       show({duels:data.rows.map(r=>({no:r.no,map:r.map,lane:r.lane,side:r.me?'red':'blue',result:r.outcome,
         seconds:r.seconds,life:r.life,reason:r.reason,peak:r.usage[r.me].peak,error:r.problem}))})
     }
+  }
+  const pending=batches()
+  for(;;){
+    // Keep requests short near the end of a round. With tapes or trace the
+    // original memory bound applies to the entire response.
+    const count=flags.trace||flags.tapes||last.seconds<60?1:4
+    const groups=[]
+    while(groups.length<count){
+      const next=pending.next()
+      if(next.done)break
+      groups.push(next.value)
+    }
+    if(!groups.length)break
+    const request=groups.length===1?groups[0]:{groups}
+    const {data,status:v}=await net('practice',{file,map,lane,other,trace:!!flags.trace,tapes:!!flags.tapes,...request})
+    if(!data.valid){show(data);process.exitCode=2;return}
+    for(const report of data.batches??[data])saveReport(report)
+    last=v
     if(v.closed||v.seconds<=0){status(v);return}
   }
   status(last)

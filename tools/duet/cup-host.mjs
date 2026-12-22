@@ -6,7 +6,7 @@ import {auditWindow} from './timed-host.mjs'
 import {mode,policy,limits,sample,envelope,commitment,phases} from './cup-policy.mjs'
 import {privateFile} from '../invite/io.mjs'
 import {frozenBuild} from '../frozen-351.mjs'
-import {checkPilot} from '../invite/practice.mjs'
+import {checkFiles} from './concurrency.mjs'
 import {exact,readJSON,inRoot,need} from './files.mjs'
 import {persist} from './persist.mjs'
 import {objectHash} from './seal.mjs'
@@ -29,7 +29,7 @@ export async function organize(op,dir,work,out=console.log,{jobs}={}){
   const load=()=>{
     const s=readJSON(statePath)
     need(s.format==='aa-cup-5'&&same(s.config,policy(s.config.seats.length))&&proof.session===s.session&&
-      proof.mode===mode&&same(proof.seats,s.config.seats)&&same(proof.limits,limits)&&proof.kitHash===s.kitHash&&
+      proof.mode===mode&&same(proof.seats,s.config.seats)&&same(proof.limits,limits)&&proof.kitHash===s.kitHash&&proof.runner===s.judge.runner&&
       same(proof.commitments,s.commitments),'请使用同一赛号的原主办台、席位与裁判')
     return s
   }
@@ -77,8 +77,9 @@ export async function organize(op,dir,work,out=console.log,{jobs}={}){
       const {found,pending}=scan(p)
       need(!pending.length,'请等缺席选手封卷。异地收件箱缺 '+pending.map(id=>sample(id,p)).join('、')+'。收齐后再双击一键办赛。')
       const accepted={}
-      for(const id of ids){
-        const e=found[id].entry,r=e.receipt,test=await checkPilot(e.file)
+      const checks=await checkFiles(ids.map(id=>found[id].entry.file),jobs??state.jobs)
+      for(const [i,id] of ids.entries()){
+        const e=found[id].entry,r=e.receipt,test=checks[i]
         need(test.valid&&test.card.sha256===r.hash&&same(test.card.kit,r.kit),id+' 席未通过程序复查')
         accepted[id]={hash:r.hash,version:r.version,carry:!!r.carry,used:e.used,reason:e.reason,spent:e.closed-e.start,requestedAt:e.requestedAt}
         out(id+' 席通过 · 练习 '+e.used+' 局'+(r.carry?' · 沿用首版':''))
@@ -91,8 +92,8 @@ export async function organize(op,dir,work,out=console.log,{jobs}={}){
       if(p!=='compare')await collect(p)
       const start=Date.now()
       const index=!verify&&state.reports[p]?checkedIndex(dir,state,p):
-        await runCupStage(meet,p,{jobs:jobs??state.jobs,verify,progress:({done,total})=>{
-          if(done<=12||done%96===0||done===total)out(names[p]+' '+done+' / '+total+'　已用 '+Math.round((Date.now()-start)/1000)+' 秒')
+        await runCupStage(meet,p,{jobs,verify,progress:({done,total})=>{
+          if(done===1||done===12||done%96===0||done===total)out(names[p]+' '+done+' / '+total+'　已用 '+Math.round((Date.now()-start)/1000)+' 秒')
         }})
       persist(join(host,names[p]+'成绩.html'),cupScores(index))
       out(names[p]+'已逐局核验 '+index.rows.length+' 局')

@@ -12,7 +12,7 @@
 
 ## 常用命令
 
-以下每行前面都加 `.\aa.cmd`。一组为相同开局换边两局。练习在本机运行，只限开发时间，累计局数只记录。请串行调用裁判。
+以下每行前面都加 `.\aa.cmd`。一组为相同开局换边两局。练习在本机运行，只限开发时间，累计局数只记录。请串行调用裁判。同一批中的不同场次会自动并行，报告保留原定顺序。普通练习最多合并四批计算，最后一分钟或要求事件、录像时逐批返回。无需录像时省略 `--tapes`，可在模拟过程中直接生成战报。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -25,7 +25,7 @@
 | practice --vs=pressure --pairs=20 --seed=8 | 40 局。超过单个计算小批次时自动拆分、连续推进开局编号 |
 | practice --vs=self --other=prev.pilot.js --trace --tapes | 和自己的旧版互打。--file=try.pilot.js 可临时改用另一个本席文件 |
 | history | 找回检查、交卷和练习时按内容备份的源文件。同一文件不重复存 |
-| predict examples/plan.json | 按本版真实规则比较两条假想航线。也可直接在开发脚本中使用 physics.cjs |
+| predict examples/plan.json | 按本版真实规则比较两条假想航线。本地 Node.js 脚本可用 physics.cjs 的 createPool 批量推演，见 FLIGHT.md。受限入口用此命令比较多条路线 |
 | review examples/demo.sortie.json --at=12.5 | 读取第 12.5 秒两方各自合法可见的观察 |
 | fork examples/demo.sortie.json --side=red --at=12 --steps=20 | 在第 12 秒改飞红方两秒，保存计划到 plans/。对手沿用录像动作。改完再用 predict |
 | submit | 主动核验并保存这个版本，可继续改进。收到回执才算通过 |

@@ -2,11 +2,10 @@ import {register,opening,programSeat,runContest} from '../../src/contest.ts'
 import {HZ,LIMIT,EXTRA} from '../../src/contestRules.ts'
 import {sense} from '../../src/core.ts'
 import {recordSight} from '../../src/sight.ts'
-import {recordContest} from '../../src/sortie.ts'
 import {arenaIds} from '../../src/catalog.ts'
 import {builtinPilot} from '../builtin-pilot.mjs'
 import {coaches,targets} from './schedule.mjs'
-import {analyse,publicTape} from './review.mjs'
+import {recordGame,gameReport,publicTape} from './review.mjs'
 import {practiceDraw} from './draw.mjs'
 
 export const maxBytes=131072
@@ -96,7 +95,26 @@ export function practicePlan(args,limit=24){
   }
   return list
 }
-export async function train({args,rival,judge},beat=()=>{}){
+export async function practiceGame({pair,game,trace,tapes,judge},beat){
+  let report,recording,decision
+  if(tapes){
+    const data=await recordGame(pair,game,judge,beat,{detail:trace})
+    recording=await publicTape(data.record,game,'practice',judge)
+    report=data.report
+    decision=data.record.decision
+  }else{
+    const live=gameReport(game,{detail:trace})
+    decision=await runContest(pair,game.map,game.draw,{frame:live.frame,progress:beat})
+    report=live.finish(decision)
+  }
+  const me=game.swap
+  const mine=decision.failures.find(f=>f.seat===me)
+  const {draw,...summary}=report.summary
+  const outcome=mine?'L':summary.winner===null?'D':summary.winner==='ME'?'W':'L'
+  return {row:{...summary,me,outcome,...(mine?{problem:mine.detail}:{}),...(trace?{events:report.events}:{})},recording}
+}
+
+async function prepare({args,rival,judge}){
   const list=practicePlan(args)
   const {vs='track',file,other,trace=false,tapes=false}=args
   let a,b
@@ -108,22 +126,45 @@ export async function train({args,rival,judge},beat=()=>{}){
     else if(/^v1-[A-P]$/.test(vs)&&rival)b=await register(rival)
     else throw Error('未开放该陪练')
   }catch(e){return {valid:false,problem:fail(e)}}
+  const tasks=list.map(game=>({pair:game.swap?[b,a]:[a,b],game,trace,tapes,judge}))
+  return {valid:true,card:a.card,vs,tasks}
+}
+
+function report({card,vs},results){
   const stats={games:0,wins:0,draws:0,losses:0,penalties:0,points:0,contact:0,crashes:0}
   const rows=[],recordings=[]
-  for(const g of list){
-    const me=g.swap
-    const r=await recordContest(me?[b,a]:[a,b],g.map,g.draw,judge,beat)
-    const {summary,events}=analyse(r,g,{detail:trace})
-    const mine=r.decision.failures.find(f=>f.seat===me)
-    const outcome=mine?'L':summary.winner===null?'D':summary.winner==='ME'?'W':'L'
+  for(const {row,recording} of results){
+    const {me,outcome}=row
     stats.games++;stats[outcome==='W'?'wins':outcome==='D'?'draws':'losses']++
-    stats.penalties+=Number(!!mine);stats.contact+=Number(summary.contact)
-    stats.crashes+=Number(summary.stats[me].ground>0)
-    stats.points+=summary.points[me]
-    const {draw,...row}=summary
-    rows.push({...row,me,outcome,...(mine?{problem:mine.detail}:{}),...(trace?{events}: {})})
-    if(tapes)recordings.push(await publicTape(r,g,'practice',judge))
+    stats.penalties+=Number(row.faults.includes(me));stats.contact+=Number(row.contact)
+    stats.crashes+=Number(row.stats[me].ground>0)
+    stats.points+=row.points[me]
+    rows.push(row)
+    if(recording)recordings.push(recording)
+  }
+  return {valid:true,stats,card,vs,rows,recordings}
+}
+
+// Validate all entries first. Adjacent report batches can share one queue
+// without renumbering games, changing seeds or mixing opponents' results.
+export async function train(payload,beat=()=>{},pool){
+  const groups=[]
+  for(const input of payload.batches??[payload]){
+    const group=await prepare(input)
+    if(!group.valid)return group
+    groups.push(group)
+  }
+  const tasks=groups.flatMap(g=>g.tasks)
+  const results=pool?await pool.run(tasks,beat,t=>t.game.map):[]
+  if(!pool)for(const task of tasks){
+    results.push(await practiceGame(task,beat))
     beat()
   }
-  return {valid:true,stats,card:a.card,vs,rows,recordings}
+  let cursor=0
+  const batches=groups.map(g=>{
+    const start=cursor
+    cursor+=g.tasks.length
+    return report(g,results.slice(start,cursor))
+  })
+  return payload.batches?{valid:true,batches}:batches[0]
 }

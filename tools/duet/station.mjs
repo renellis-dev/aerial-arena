@@ -245,22 +245,29 @@ export class Station{
       }else if(op==='check'){
         data=await this.run(op,{file})
       }else{
-        const games=practicePlan(args,24).length
-        const vs=args.vs??'track'
-        let rival
-        if(vs.startsWith('v1-')){
-          need(this.phase==='final'&&this.peers.includes(vs.slice(3)),'仅在第二轮可挑战对手首版')
-          rival=this.middle.sources[vs.slice(3)]
-        }
-        // Only documented controls cross the broker. Never accept a program
-        // supplied as a substitute for a coach or a sealed opponent.
-        const {map,seed,pairs,lane}=args
-        const practice={map,seed,pairs,lane,vs,file,other:vs==='self'?fileText(args.other):undefined,
-          trace:args.trace===true,tapes:args.tapes===true}
-        data=await this.run('practice',{args:practice,rival,judge:this.config.judge})
+        // Coalesce at most four summary reports. Full tapes and event traces
+        // retain the original 24-game memory bound. Revalidate every opponent.
+        const {map,lane,trace,tapes,groups}=args
+        if(groups!==undefined)need(Array.isArray(groups)&&groups.length>=2&&groups.length<=4&&
+          !trace&&!tapes,'仅可合并 2 至 4 批普通练习')
+        const counts=[]
+        const batches=(groups??[args]).map(({seed,pairs,vs='track'})=>{
+          const practice={map,seed,pairs,lane,vs,file,other:vs==='self'?fileText(args.other):undefined,
+            trace:trace===true,tapes:tapes===true}
+          counts.push(practicePlan(practice).length)
+          let rival
+          if(vs.startsWith('v1-')){
+            need(this.phase==='final'&&this.peers.includes(vs.slice(3)),'仅在第二轮可挑战对手首版')
+            rival=this.middle.sources[vs.slice(3)]
+          }
+          return {args:practice,rival,judge:this.config.judge}
+        })
+        data=await this.run('practice',groups?{batches}:batches[0])
         if(data.valid){
-          need(data.rows.length===games,'练习未完成')
-          p.used+=games;this.save()
+          const reports=groups?data.batches:[data]
+          need(reports.length===counts.length&&counts.every((n,i)=>reports[i].rows.length===n),'练习未完成')
+          p.used+=counts.reduce((sum,n)=>sum+n,0)
+          this.save()
         }
       }
     }finally{this.busy=false;this.tick()}

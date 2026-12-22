@@ -99,9 +99,17 @@ await auto()
 for(const [phase,count]of [['first',6],['final',6],['compare',24]])assert.equal(read(join(dir,'reports',phase,'index.json')).rows.length,count)
 const viewer=await organize('view',dir,work)
 try{
- const data=await fetch(viewer.origin+'/final/index').then(r=>r.json())
- assert.equal(data.rows.length,6)
- assert.equal((await fetch(viewer.origin+'/final/timeline/6')).status,200)
+ for(const [p,count]of [['first',6],['final',6],['compare',24]]){
+  const path=viewer.origin+'/'+p
+  const data=await fetch(path+'/index').then(r=>r.json())
+  const board=await fetch(path+'/index?view=board').then(r=>r.json())
+  assert.equal(data.rows.length,count)
+  assert.deepEqual(board.rows.map(g=>g.no),data.rows.map(g=>g.no))
+  for(const key of ['board','maps','matrix','highlights'])assert.deepEqual(board.scores[key],data.scores[key])
+  const timeline=await fetch(path+'/timeline/'+count).then(r=>r.json())
+  assert.equal(timeline.no,count)
+  assert.deepEqual(timeline.seats.map(s=>s.id),[data.rows.at(-1).blue,data.rows.at(-1).red])
+ }
 }finally{await viewer.close()}
 hook.deregister()
 console.log('personal reports, local and remote, practice and both rounds OK',work)

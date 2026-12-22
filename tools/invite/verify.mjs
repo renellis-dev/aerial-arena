@@ -28,6 +28,7 @@ export async function verify(dir,expected){
     assert.equal(r.fixture.draw,game.draw);assert.equal(r.fixture.map,game.map)
     assert.equal(r.engine.commit,judge.commit)
     assert.equal(r.engine.runtime,judge.runtime)
+    assert.equal(r.engine.runner,judge.runner)
     for(const [j,card]of r.fixture.players.entries()){
       const id=j?game.red:game.blue
       assert.deepEqual(card,alias(card,id,session))

@@ -4,6 +4,14 @@
 
 ## 当前接手点
 
+**2026-12-22 · Rust 推演与排行榜并行。** [同机对照](docs/reports/rust-engine.md)中，网页 16 席 240 局两次提速 12.72 至 13.19 倍。文件赛主办台四席首轮 288 局在 Windows 由 66.75 秒降到 15.69 秒，约 4.25 倍，在 WSL2 由 52.29 秒降到 14.59 秒，约 3.59 倍。WSL2 用 31 线程实跑满员首轮 5,760 局耗时 183.37 秒，终版 23,040 局耗时 705.07 秒，均含逐局复核。另有不计分的改版对照，用三席短赛验证流程。选手继续写 JavaScript，原裁判和 QuickJS 限额保持冻结。
+
+- [内核与构建说明](engine/README.md)列出 Rust/Wasm、Windows 与 Linux 原生模块的分工。普通构建和办赛直接用仓库内的 Wasm。修改 Rust 后用 `npm run build:engine -- --wasm` 同步二进制和构建记录。`npm run build:lab` 生成无需席位的独立推演 ZIP。
+- [网页赛程](src/cupRunner.ts)最多同时算 12 局。按序保存分数和压缩录像。暂停、淘汰加赛和只赛一组仍按原抽签执行。[文件赛主办台](tools/duet/README.md#主办台推演和复核)默认按席位数、核心数和内存分配。2 至 7 席计分最多 20 个线程，8 至 16 席最多 32 个线程，赛后读盘复核最多 20 个。手动 `--jobs` 可选 1 至 32。新场锁定推演器摘要。发布前由独立的原 JS 裁判逐步复核，要求零校准。
+- 在 Linux 通过类型检查、980 项测试和两种网页构建。在 Windows x64 用 Node.js 24.22.2 开启原生库，通过 70 项相关测试、便携包与三席短赛。内核快速验证用 `node --test tests/rust-flight.test.mjs tests/rust-cup.test.mjs tests/cup-runtime.test.mjs tests/tournament.test.mjs`。[观众席](tools/duet/cup-view.mjs)按需读取当前阶段，按场号查事件分表。跨系统的连续推演在接近垂直飞行时可能放大姿态差异，办赛时固定原主机和 Node 版本，见[对照](docs/reports/rust-engine.md#跨系统对照)。只使用合成赛程和临时席位，未开真实赛事。
+
+**2026-12-22 · 第一阶段 JS 练习与推演优化。** 新包的 `practice` 自动并行，本地脚本用 [createPool](tools/invite/kit/flight-intro.md#批量推演) 批量推演。旧赛继续用已签发的整套工具。冻结的 0.35.1 模拟、运行限额和正式裁判指纹不变。[对照报告与复测命令](docs/reports/simulation-speed.md)列有单线程、首批及连续运行数据。
+
 **2026-12-20 · 多人文件赛 05 已接入。** 办赛请从 [创建文件赛.cmd](创建文件赛.cmd) 和 [操作手册](tools/duet/README.md) 开始。原「启动邀请赛.cmd」是另一套同机服务。此前已生成的双席目录保持原路径，沿用各自的主办台与计时规则。新赛号单独生成，不能混发密钥、交卷、中场或启动包。不要代替选手开钟。
 
 - 新入口在 `tools/duet/new-cup.mjs`。高级用法为 `node tools/duet/setup.mjs cup10 "../AA-Cup10" --seats=10`。主办资料留在本机 `versions/duets/赛号` 和仓库旁的新目录。Git 里只有通用代码和材料。换机拉仓库可办新比赛，不能恢复已开赛事。

@@ -48,9 +48,8 @@ export async function offlineFilm(dir,state,phase,no,frame){
   put(path,Buffer.concat([start,clip,end]))
   return path
 }
-export function library(dir,judge,mode,reader=false){
+export function library(dir,judge,mode,reader=false,{rounds=new Map(),events}={}){
   let flightPage
-  const rounds=new Map()
   return async function play(res,kind,phase,n){
     if(kind==='zip')return stream(res,publicFile(dir,phase+'.zip'),{'Content-Type':'application/zip',
       'Content-Disposition':'attachment; filename="AA-'+phase+'.zip"'})
@@ -58,7 +57,7 @@ export function library(dir,judge,mode,reader=false){
     if(!rounds.has(phase))rounds.set(phase,read(publicFile(dir,phase,'index.json')))
     const {rows,kits}=rounds.get(phase),game=rows[n-1]
     if(kind==='timeline'){
-      const result=await timeline(dir,phase,game,kits)
+      const result=await timeline(dir,phase,game,kits,events?.(phase,n))
       res.writeHead(200,{'Content-Type':'application/json'})
       res.end(JSON.stringify(result))
       return

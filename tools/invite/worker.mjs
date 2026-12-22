@@ -1,13 +1,12 @@
 import {parentPort} from 'node:worker_threads'
 import {checkPilot,train} from './practice.mjs'
 import {register} from '../../src/contest.ts'
-import {recordContest,encodeSortie} from '../../src/sortie.ts'
-import {analyse,publicTape} from './review.mjs'
+import {encodeSortie} from '../../src/sortie.ts'
+import {recordGame,publicTape} from './review.mjs'
 const beat=()=>parentPort.postMessage({beat:true})
 async function official({game,files,namespace,judge}){
   const pair=await Promise.all(files.map(file=>register(file)))
-  const record=await recordContest(pair,game.map,game.draw,judge,beat)
-  const {summary,events}=analyse(record,game)
+  const {record,report:{summary,events}}=await recordGame(pair,game,judge,beat)
   const anonymous=await publicTape(record,game,namespace,judge)
   return {summary,events,anonymous,original:await encodeSortie(record)}
 }

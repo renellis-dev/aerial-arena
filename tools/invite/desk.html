@@ -111,6 +111,7 @@ async function ask(op,args={}){
   if(visitor){
     if(op!=='ticket')throw Error('观众席仅能查看已发布结果')
     const {phase,kind,no}=args
+    if(kind==='index')return {url:'/'+phase+'/index?view=board'}
     return {url:'/'+phase+'/'+kind+(kind==='film'?'/'+no+'?watch=ruling&view=pair&frame=0':kind==='timeline'?'/'+no:'')}
   }
   const r=await fetch('/manage',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({op,args})})

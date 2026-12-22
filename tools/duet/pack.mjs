@@ -4,6 +4,10 @@ import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
+import {acceleration} from '../engine/plugin.mjs'
+import {candidate} from '../engine/runner.mjs'
+import {hostPlan} from './concurrency.mjs'
+import {portable} from '../engine/artifact.mjs'
 import {buildBundle,contentHash} from '../invite/bundle.mjs'
 import {builtinPilot} from '../builtin-pilot.mjs'
 import {frozenBuild,frozen} from '../frozen-351.mjs'
@@ -39,10 +43,10 @@ export function nodeLicense(file){
   return raw
 }
 
-async function buildTool(file,input){
+async function buildTool(file,input,kernel){
   const config=input?{stdin:{contents:input,resolveDir:here,sourcefile:'client.cjs',loader:'js'}}:{entryPoints:[resolve(here,file)]}
-  const r=await build({absWorkingDir:root,...config,target:'node24',bundle:true,write:false,platform:'node',format:'cjs',
-    minify:true,metafile:true,treeShaking:true,external:['./physics.cjs'],plugins:[{name:'offline',setup(p){
+  const r=await build({absWorkingDir:root,...config,target:'node24',define:{'import.meta.filename':'__filename'},bundle:true,write:false,platform:'node',format:'cjs',
+    minify:true,metafile:true,treeShaking:true,external:['./physics.cjs'],plugins:[...(kernel?[acceleration(kernel)]:[]),{name:'offline',setup(p){
       p.onResolve({filter:/builtin-pilot\.mjs$/},()=>({path:'coach',namespace:'duet'}))
       p.onLoad({filter:/.*/,namespace:'duet'},()=>({contents:'export function builtinPilot(id){return globalThis.__aaOpponents[id]}'}))
       p.onResolve({filter:/^\.\/schedule\.mjs$/},a=>a.importer.endsWith('verify.mjs')?
@@ -56,14 +60,14 @@ async function buildTool(file,input){
   if(skipped.length)throw Error('意外携带了内置对手 '+file+' '+skipped.join(', '))
   return bytes
 }
-export async function artifacts(count=2){
+export async function artifacts(count=2,kernel=portable()){
   const original=text('../invite/client.cjs')
   const body=original.slice(original.indexOf('function unpack('),original.indexOf('async function main('))
   need(body.includes('function unpack(')&&body.includes('function predict('),'选手工具接口已变化')
   const client=[text('client-header.cjs'),body.replaceAll('node arena.cjs','./node.exe arena.cjs'),
     text('client-driving.cjs'),text('client-commands.cjs')].join('\n')
   const [generic,cli,station,worker,broker,calc,audit,judge]=await Promise.all([
-    buildBundle(),buildTool('client',client),buildTool('controller.mjs'),buildTool('practice-worker.mjs'),
+    buildBundle(kernel),buildTool('client',client),buildTool('controller.mjs'),buildTool('practice-worker.mjs',null,kernel),
     buildTool('broker.mjs'),buildTool('calc.mjs'),buildTool('../invite/verify-cli.mjs'),frozenBuild()])
   const files={...generic.files}
   delete files['manifest.json']
@@ -108,11 +112,12 @@ export async function artifacts(count=2){
   return {portable,judge:released,
     info:files,kitHash,verify:audit,notice:generic.notice,material,coachFiles}
 }
-export async function prepare({name,dir,count=2,jobs=4,node=process.execPath,license,work,includeRuntime=true,makeZip=true}){
+export async function prepare({name,dir,count=2,jobs:requested,node=process.execPath,license,work,includeRuntime=true,makeZip=true}){
   need(/^[a-zA-Z0-9_-]{1,42}$/.test(name),'赛事编号不合法')
   const config=policy(count),ids=config.seats
-  need(Number.isInteger(jobs)&&jobs>=1&&jobs<=12,'并行数应在 1 至 12 之间')
-  const b=await artifacts(count)
+  const {jobs,verifyJobs}=hostPlan(count,requested)
+  const [b,runner]=await Promise.all([artifacts(count),candidate()])
+  b.judge.runner=runner.id
   const runtime=readFileSync(node)
   need(process.platform==='win32'&&process.arch==='x64'&&process.versions.node.startsWith('24.'),'请在 Windows x64 Node.js 24 构建')
   if(includeRuntime){
@@ -121,7 +126,7 @@ export async function prepare({name,dir,count=2,jobs=4,node=process.execPath,lic
   }
   const session=nonce().slice(0,16),signer=pair(),keys=Object.fromEntries(phases.map(p=>[p,nonce()]))
   const commitments=Object.fromEntries(phases.map(p=>[p,commitment(config,p,keys[p])]))
-  const state={format:'aa-cup-5',name,session,jobs,stage:'first',config,judge:b.judge,kitHash:b.kitHash,keys,commitments,
+  const state={format:'aa-cup-5',name,session,jobs,verifyJobs,stage:'first',config,judge:b.judge,kitHash:b.kitHash,keys,commitments,
     reports:{},seats:{},audit:[],locked:{},signer,verifierHash:sha(b.verify)}
   const kits={}
   for(const id of ids){
@@ -165,7 +170,7 @@ export async function prepare({name,dir,count=2,jobs=4,node=process.execPath,lic
   for(const [op,file]of Object.entries({first:'重新生成中场',final:'单独跑决赛',compare:'单独跑对照',status:'核对交卷',verify:'复核已完成场次'})){
     put(join(host,'进阶',file+'.cmd'),launch(command(op)))
   }
-  put(join(host,'赛前承诺.txt'),doc({name,session,seats:ids,edition:frozen,mode,limits,kitHash:b.kitHash,commitments}))
+  put(join(host,'赛前承诺.txt'),doc({name,session,seats:ids,edition:frozen,mode,limits,kitHash:b.kitHash,runner:runner.id,commitments}))
   const meta={name,work,dir,seats:ids,jobs,kitHash:b.kitHash,session,files:Object.keys(b.portable).length}
   printGuide(meta)
   return meta

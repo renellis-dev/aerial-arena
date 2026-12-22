@@ -182,6 +182,31 @@ test('离线双席 · 不能读别席，回执限定届次、席位、阶段及�
   assert.equal(f.open('final').file,'gamma')
   assert.equal(f.open('first').file,'beta')
 })
+test('合并普通练习逐批核验开局和对手，少一局或中断都不计数',async t=>{
+  const f=fixture(t)
+  await f.send('open',{phase:'first'})
+  await f.send('begin',{phase:'first'})
+  const one={pairs:1,vs:'track',seed:9},two={pairs:2,vs:'self',seed:27}
+  const groups=[one,two],run=opts=>f.send('practice',{file:'mine',other:'old',groups,...opts})
+  let calls=0
+  f.setWorker(async (op,{batches})=>{
+    calls++
+    assert.equal(op,'practice')
+    assert.deepEqual(batches.map(b=>[b.args.seed,b.args.vs,b.args.file,b.args.other,b.rival]),
+      [[9,'track','mine',undefined,undefined],[27,'self','mine','old',undefined]])
+    return {valid:true,batches:[{rows:Array(2)},{rows:Array(calls===1?3:4)}]}
+  })
+  for(const args of [{trace:true},{tapes:true},{groups:[]},{groups:Array(5).fill(one)},
+      {groups:[one,{...two,pairs:13}]},{groups:[one,{...two,vs:'v1-B'}]}])await assert.rejects(run(args))
+  assert.equal(calls,0)
+  await assert.rejects(run(),/未完成/)
+  assert.equal(f.s.status().used,0)
+  await run()
+  assert.equal(f.s.status().used,6)
+  f.setWorker(async()=>{throw Error('offline')})
+  await assert.rejects(run(),/offline/)
+  assert.equal(f.s.status().used,6)
+})
 test('通用试赛 · 跨过旧额度继续训练，只在每批控制内存，开放中场后才能练对手',async t=>{
   const f=fixture(t)
   const practice=(pairs,vs='track')=>f.send('practice',{file:'test',pairs,vs})

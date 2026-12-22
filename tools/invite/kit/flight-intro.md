@@ -2,10 +2,13 @@
 
 ## 精确试验与局部估算
 
-`physics.cjs` 是开发期离线工具，只依赖 Node.js。加载它的分析脚本不会出现在参赛程序里。引擎与裁判使用同一份推进、指向、视线、碰撞和判胜代码。包内没有任何内置飞行员的策略代码。
+`physics.cjs` 是开发期离线工具，只依赖 Node.js。加载它的分析脚本不会出现在参赛程序里。飞行动力学、地形和云层的高频计算由 Rust 加速，仍按 60 Hz 推进，按 10 Hz 接收动作。地形查询只跳过确定处于净空的采样。包内没有任何内置飞行员的策略代码。
+
+复现训练结果时，保留同一套工具、操作系统和 Node.js 版本。不同系统的数学函数可能有细微差异，长时间连续推演后可能放大。正式比赛以主办台复核结果为准。
 
 | 接口 | 用途 |
 |---|---|
+| backend | 当前推演内核。标准包为 `wasm`，本地原生包可为 `native`，回退到 JavaScript 时为 `js` |
 | start({map,seed,lane,blue,red}) | 生成公开练习的完整起点。blue 和 red 可填含 jet、gun、pack、first 的整备，缺省隼影均衡挂载 |
 | place(startState,seat,{x,y,z,yaw,speed}) | 在第零步自定初始位置、速度和航向，返回新状态，自动配平。seat 为 0 蓝、1 红 |
 | observe(state,seat) | 与比赛中相同的单席可见观察。可用不同遮挡和距离检查失联 |
@@ -18,6 +21,34 @@
 | ground(x,z,map)、obstacle(x,y,z,map) | 查询地面高度和当前位置的障碍 |
 
 两条路线的示例见 examples/plan.cjs 和 examples/plan.json。只有你自己在本地构造的完整训练局面和已公开录像允许使用全知信息。改动作后对手怎么应对需要自己假设，想观察真实反应请向裁判申请对练。不得把历史录像中的敌机位置当作本局可见状态。
+
+## 批量推演
+
+少量路线直接用 `branch`。本地 Node.js 脚本可以复用 `createPool()` 并行试飞。下面的示例保存为与 `physics.cjs` 同目录的 `trials.cjs`，用本席的 Node.js 运行。
+
+```js
+const lab = require('./physics.cjs')
+async function main() {
+  const pool = lab.createPool()
+  try {
+    const tasks = Array.from({length: 200}, (_, i) => ({
+      options: {map: 'coast', seed: i + 1},
+      plan: [{steps: 60, blue: {level: true}, red: {thrust: 0.3}}],
+      summary: true
+    }))
+    const results = await pool.run(tasks)
+    console.log(results[0].elapsed, results[0].clearance)
+  } finally {
+    await pool.close()
+  }
+}
+main().catch(e => { console.error(e.message); process.exitCode = 1 })
+```
+
+- 每项用 `options` 指定 `start` 的开局参数，或用 `initial` 传入已有的完整状态。动作计划与 `branch` 相同，批次完成前不要改动输入。顺序与任务一一对应，任何一项出错会拒绝整批。
+- 默认返回完整的 `branch` 结果。只要末态和统计可加 `summary: true`，得到 `elapsed、clearance、peakG、end、winner、reason、atTapeEnd`。峰值过载取每次决策后的样本，最低离地高度检查每个物理步。
+- 等前一批返回后再向同一个池提交下一批，首批包含线程启动和地图初始化开销。默认按可用处理器和内存分配，最多 24 个线程。可用 `createPool(4)` 指定数量。大批完整轨迹占内存，建议分批处理。
+- 重复试飞同一段录像时，可以把只读的录像原文传给 `retest`，避免反复解析和校验。传入可变对象会重新校验。命令行 `predict` 比较多条路线时自动复用同一个开局或录像起点。
 
 ## 数据口径
 
